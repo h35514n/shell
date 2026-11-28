@@ -89,13 +89,21 @@ tmux_dwim() {
     templates="$(tmuxinator_templates)"
     [[ -z "$sessions$visor_sessions$templates" ]] && exit 0
 
+    local current_session="" current_socket=""
+    if [[ -n "${TMUX:-}" ]]; then
+      current_session="$(tmux display-message -p '#S' 2>/dev/null || true)"
+      current_socket="$(basename "${TMUX%%,*}")"
+    fi
+
     selections_list=""
     IFS=$'\n'
     for session in $sessions; do
+      [[ "$current_socket" == "default" && "$session" == "$current_session" ]] && continue
       selections_list="$selections_list\n$SESSION $session"
     done
 
     for session in $visor_sessions; do
+      [[ "$current_socket" == "$VISOR_SOCKET" && "$session" == "$current_session" ]] && continue
       selections_list="$selections_list\n$VISOR $session"
     done
 
@@ -105,6 +113,7 @@ tmux_dwim() {
     unset IFS
 
     selections_list=$(echo -e "$selections_list" | sed '/^[[:space:]]*$/d')
+    [[ -z "$selections_list" ]] && exit 0
 
     selection=$(echo "$selections_list" | $FZF --preview="mx-fzf-preview {+}")
     [[ -z "$selection" ]] && exit 0
