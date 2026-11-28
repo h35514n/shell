@@ -2,9 +2,9 @@
 
 set -e
 
-args=($*)
-type="${args[0]}"
-name="${args[@]:1}"
+row="$*"
+type="${row%% *}"
+name="${row#* }"
 
 TMUXINATOR_TEMPLATES_HOME="${TMUXINATOR_TEMPLATES_HOME:-$XDG_CONFIG_HOME/tmuxinator}"
 
@@ -12,11 +12,11 @@ GRAY="\033[1;30m"
 RESET="\033[0m"
 
 vertical_line() {
-    printf "${GRAY}"
-    for i in $(seq 1 $COLUMNS); do
+    printf '%b' "$GRAY"
+    for ((i = 0; i < ${COLUMNS:-80}; i++)); do
         printf "\u2500"
     done
-    printf "${RESET}\n"
+    printf '%b\n' "$RESET"
 }
 
 if [[ "$type" == "s" ]]; then
@@ -36,6 +36,11 @@ if [[ "$type" == "v" ]]; then
 fi
 
 if [[ "$type" == "t" ]]; then
-    bat --color=always \
-        "${TMUXINATOR_TEMPLATES_HOME}"/"${name}".{yml,yaml} 2>/dev/null
+    for extension in yml yaml; do
+        file="${TMUXINATOR_TEMPLATES_HOME}/${name}.${extension}"
+        if [[ -f "$file" ]]; then
+            bat --color=always "$file"
+            break
+        fi
+    done
 fi
