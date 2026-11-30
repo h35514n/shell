@@ -1,10 +1,24 @@
 #!/usr/bin/env bash
 
-# Create a new local branch
+# Create a new local branch, optionally with a description
+# (see git describe-branch).
 #
 # $ git create-branch feature1
+# $ git create-branch -m "API-38349: Enable Sidekiq Web UI" API-38349
 
 set -e
+
+description=""
+while getopts ":m:" opt; do
+  case "$opt" in
+  m) description="$OPTARG" ;;
+  *)
+    echo "usage: git create-branch [-m <description>] <name>" 1>&2
+    exit 1
+    ;;
+  esac
+done
+shift $((OPTIND - 1))
 
 name="$*"
 branch="${name// /-}"
@@ -15,3 +29,7 @@ if [[ -z "$branch" ]]; then
 fi
 
 git checkout -b "$branch"
+
+if [[ -n "$description" ]]; then
+  git config "branch.$branch.description" "$description"
+fi
