@@ -447,7 +447,9 @@ setopt prompt_subst  # Enable substitution in prompt
 
 if [[ -f "${HOMEBREW_PREFIX}/opt/gitstatus/gitstatus.plugin.zsh" ]]; then
   . "${HOMEBREW_PREFIX}/opt/gitstatus/gitstatus.plugin.zsh"
-  gitstatus_stop 'MY' && gitstatus_start -s -1 -u -1 -c -1 -d -1 'MY'
+  # Default limits (1 each) stop scanning at the first change; the prompt
+  # only needs the HAS_* flags, not full counts.
+  gitstatus_stop 'MY' && gitstatus_start 'MY'
   add-zsh-hook precmd gitstatus_prompt
 else
   export PS1="$(git_prompt)"
