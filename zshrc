@@ -498,6 +498,23 @@ export ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#5c6370'
 compdef g=git               # Complete 'g' as git
 setopt complete_aliases     # Complete aliased commands
 
+# Prefer zsh's native _git over git's bash-completion wrapper (Homebrew
+# installs it as site-functions/_git, which wins in fpath). The native one is
+# much faster in large repos. List our git-* scripts as user commands, since
+# the native function does not scan PATH for them.
+() {
+  local f line
+  local -a cmds=(${SHELL_CONFIG_DIR}/git/git-*(N:t))
+  zstyle ':completion:*:*:git:*' user-commands ${cmds#git-}
+  for f in $^fpath/_git(N.); do
+    read -r line < "${f}"
+    [[ ${line} == '#compdef git gitk' ]] && continue
+    unfunction _git 2>/dev/null
+    autoload -Uz "${f}"
+    break
+  done
+}
+
 if [[ -d "${SHELL_CONFIG_DIR}/share/fzf/shell" ]]; then
   . "${SHELL_CONFIG_DIR}/share/fzf/shell/completion.zsh"
   . "${SHELL_CONFIG_DIR}/share/fzf/shell/key-bindings.zsh"
