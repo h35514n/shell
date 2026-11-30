@@ -254,6 +254,10 @@ setopt SHARE_HISTORY          # Share history across sessions
 # Clone the repo with `--recurse-submodules` (or run
 # `git submodule update --init --recursive`) before first use.
 
+# Bind widgets once (at the end of this file) instead of before every prompt.
+export ZSH_AUTOSUGGEST_MANUAL_REBIND=1
+export ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=200
+
 if [[ -d "${SHELL_CONFIG_DIR}/share/zsh-autosuggestions" ]]; then
   source "${SHELL_CONFIG_DIR}/share/zsh-autosuggestions/zsh-autosuggestions.zsh"
 else
@@ -496,3 +500,6 @@ fi
 
 [[ -f "${XDG_LOCALS_DIR}/config/zsh/zshrc" ]] && \
   . "${XDG_LOCALS_DIR}/config/zsh/zshrc"
+
+# Wrap every widget defined above (see ZSH_AUTOSUGGEST_MANUAL_REBIND).
+(( $+functions[_zsh_autosuggest_bind_widgets] )) && _zsh_autosuggest_bind_widgets
