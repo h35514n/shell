@@ -475,8 +475,21 @@ fpath=(
 )
 
 autoload -Uz compinit
-compinit -u
+# Keep the dump in the XDG cache. Run the full security check and fpath scan
+# only when the dump is missing or older than 24 hours; otherwise reuse it.
+() {
+  setopt local_options extended_glob
+  local dump="${XDG_CACHE_HOME}/zsh/zcompdump"
+  [[ -d "${dump:h}" ]] || mkdir -p "${dump:h}"
+  if [[ -n ${dump}(#qN.mh-24) ]]; then
+    compinit -C -d "${dump}"
+  else
+    compinit -u -d "${dump}"
+  fi
+}
 
+zstyle ':completion:*' use-cache on
+zstyle ':completion:*' cache-path "${XDG_CACHE_HOME}/zsh/zcompcache"
 zstyle ':completion:*' menu select
 zstyle ':completion:*:default' list-colors \
   'no=0;38;2;92;99;112:fi=0;38;2;92;99;112:cmd=0;38;2;92;99;112:ex=0;38;2;92;99;112:ln=0;38;2;92;99;112:di=0;38;2;92;99;112:ma=0;38;2;150;150;150:mh=0;38;2;92;99;112'
