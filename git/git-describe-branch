@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+
+# Prints, sets, or edits a branch description (branch.<name>.description).
+# git switch-branch shows these descriptions in its picker.
+# Descriptions are local to the clone; they are not pushed.
+#
+# Usage:
+#   git describe-branch [-b <branch>]                Print the description
+#   git describe-branch [-b <branch>] <text...>      Set the description
+#   git describe-branch [-b <branch>] -e             Edit in $GIT_EDITOR
+#   git describe-branch [-b <branch>] -d             Delete the description
+#
+# <branch> defaults to the current branch. A remote ref such as
+# remotes/origin/foo or origin/foo uses the local name (foo).
+#
+# Examples:
+#   git describe-branch "API-38349: Enable Sidekiq Web UI"
+#   git describe-branch -b API-38349 -e
+
+set -e
+
+usage() {
+  grep '^#' "$0" | tail -n +2 | cut -c 3-
+}
+
+branch=""
+action="print"
+
+while getopts ":b:edh" opt; do
+  case "$opt" in
+  b) branch="$OPTARG" ;;
+  e) action="edit" ;;
+  d) action="delete" ;;
+  h)
+    usage
+    exit 0
+    ;;
+  *)
+    usage 1>&2
+    exit 1
+    ;;
+  esac
+done
+shift $((OPTIND - 1))
+
+if [[ $action == "print" && $# -gt 0 ]]; then
+  action="set"
+fi
+
+if [[ -z $branch ]]; then
+  branch="$(git branch --show-current)"
+  if [[ -z $branch ]]; then
+    echo "not on a branch; use -b <branch>." 1>&2
+    exit 1
+  fi
+fi
+
+branch="${branch#remotes/}"
+if git show-ref --verify --quiet "refs/remotes/$branch"; then
+  branch="${branch#*/}"
+fi
+
+key="branch.$branch.description"
+
+case "$action" in
+print)
+  git config --get "$key" || true
+  ;;
+set)
+  git config "$key" "$*"
+  ;;
+delete)
+  git config --unset "$key" || true
+  ;;
+edit)
+  file="$(mktemp)"
+  trap 'rm -f "$file"' EXIT
+  {
+    git config --get "$key" || true
+    printf '\n# Description for branch %s. Lines starting with # are ignored.\n' "$branch"
+  } >"$file"
+  # GIT_EDITOR may include arguments (for example "code --wait").
+  sh -c "$(git var GIT_EDITOR) \"\$@\"" editor "$file"
+  text="$(sed -e '/^#/d' "$file" | sed -e '/[^[:space:]]/,$!d')"
+  if [[ -z ${text//[[:space:]]/} ]]; then
+    git config --unset "$key" || true
+  else
+    git config "$key" "$text"
+  fi
+  ;;
+esac
