@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # Prints, sets, or edits a branch description (branch.<name>.description).
-# git switch-branch shows these descriptions in its picker.
+# Branch pickers show these descriptions in their lists and previews.
 # Descriptions are local to the clone; they are not pushed.
 #
 # Usage:
