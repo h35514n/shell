@@ -526,6 +526,28 @@ if [[ -d "${HOME}/.openclaw/completions" ]]; then
   . "${HOME}/.openclaw/completions/openclaw.zsh"
 fi
 
+# SSH agent: reuse one persistent agent across shells.
+# macOS: the launchd agent. Elsewhere (or if launchd is unavailable): a
+# single agent on a fixed socket, started once and shared by every shell.
+if [[ -z "${SSH_AUTH_SOCK}" || ! -S "${SSH_AUTH_SOCK}" ]]; then
+  _agent_sock=""
+  [[ "${OSTYPE}" == darwin* ]] && _agent_sock="$(launchctl getenv SSH_AUTH_SOCK 2>/dev/null)"
+  if [[ ! -S "${_agent_sock}" ]]; then
+    _agent_sock="${XDG_RUNTIME_DIR:-${HOME}/.ssh}/ssh-agent.sock"
+    SSH_AUTH_SOCK="${_agent_sock}" ssh-add -l >/dev/null 2>&1
+    if (( $? == 2 )); then
+      rm -f "${_agent_sock}"
+      ssh-agent -a "${_agent_sock}" >/dev/null
+    fi
+  fi
+  export SSH_AUTH_SOCK="${_agent_sock}"
+  unset _agent_sock
+fi
+# macOS: load keychain-stored keys into an empty agent.
+if [[ "${OSTYPE}" == darwin* ]]; then
+  /usr/bin/ssh-add -l >/dev/null 2>&1 || /usr/bin/ssh-add --apple-load-keychain 2>/dev/null
+fi
+
 # 12. Secure and Local Configurations
 # -----------------------------------
 # Source private or machine-specific configs last.
