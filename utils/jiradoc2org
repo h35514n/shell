@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Convert a Jira "Word" export (.doc) to Org on STDOUT, or to a file with -f."""
+"""Convert a Jira "Word" export (.doc) to Org on STDOUT, or to a file with -f.
+
+The ticket's property drawer gets EFFORT and NO_AI_EFFORT estimates from the
+Copilot CLI, plus AI_MODE (default: agent) and ESTIMATE_NOTE."""
 import argparse
 import json
 import re
@@ -35,8 +38,10 @@ def cli(description, convert, suffix):
                     help=f"write {suffix} file next to input instead of STDOUT")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="report the written file on STDERR")
+    ap.add_argument("--no-estimate", action="store_true",
+                    help="skip the Copilot effort estimate")
     args = ap.parse_args()
-    content = convert(parse(args.input))
+    content = convert(parse(args.input), estimate_effort=not args.no_estimate)
     if args.file:
         out = args.input.with_suffix(suffix)
         out.write_text(content, encoding="utf-8")
@@ -71,10 +76,88 @@ def prop_name(label):
     return re.sub(r"\W+", "_", name).strip("_").upper()
 
 
-def convert(t):
+ESTIMATE_PROMPT = """\
+You estimate Jira tickets for a senior Ruby on Rails engineer on the VA
+Lighthouse APIs team (vets-api, Kubernetes, ArgoCD, Vault). Do not use tools.
+Estimate hands-on engineering time (coding, tests, review fixes, deploy
+checks), not calendar time or time spent waiting on others.
+
+- "effort": realistic time for this engineer working with an AI coding agent.
+- "no_ai_effort": hypothetical time for the same engineer with no AI help.
+- "note": one short sentence on the main driver of the estimate.
+
+Write durations as H:MM, for example 2:00 or 12:00. Reply with only this JSON
+object and no other text:
+{{"effort": "H:MM", "no_ai_effort": "H:MM", "note": "..."}}
+
+Ticket {key}: {title}
+{rows}
+
+Description:
+{body}
+"""
+
+
+def duration(value):
+    """Normalize "4", "4h", "4:00" or 4.5 to H:MM; return None if invalid."""
+    s = str(value).strip().lower().removesuffix("h").strip()
+    if m := re.fullmatch(r"(\d+):([0-5]\d)", s):
+        return f"{int(m[1])}:{m[2]}"
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        minutes = round(float(s) * 60)
+        return f"{minutes // 60}:{minutes % 60:02d}"
+    return None
+
+
+def estimate(t):
+    """Ask Copilot for effort estimates; return {} with a warning on failure."""
+    def warn(msg):
+        print(f"jiradoc2org: no estimate for {t['key']}: {msg}", file=sys.stderr)
+        return {}
+
+    exe = shutil.which("copilot")
+    if not exe:
+        return warn("copilot not found")
+    prompt = ESTIMATE_PROMPT.format(
+        key=t["key"], title=t["title"],
+        rows="\n".join(f"{k}: {v}" for k, v in t["rows"]),
+        body=pandoc(t["body"], "plain").strip(),
+    )
+    try:
+        r = subprocess.run(
+            [exe, "-p", prompt, "-s", "--no-custom-instructions",
+             "--disable-builtin-mcps", "--no-ask-user"],
+            text=True, capture_output=True, timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        return warn("copilot timed out")
+    if r.returncode:
+        return warn(r.stderr.strip() or f"copilot exited {r.returncode}")
+    m = re.search(r"\{.*\}", r.stdout, re.S)
+    try:
+        data = json.loads(m.group(0)) if m else None
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict):
+        return warn(f"unexpected reply: {r.stdout.strip()[:200]}")
+    effort = duration(data.get("effort", ""))
+    no_ai = duration(data.get("no_ai_effort", ""))
+    if not (effort and no_ai):
+        return warn(f"invalid durations: {data}")
+    note = re.sub(r"\s+", " ", str(data.get("note", ""))).strip()
+    return {"EFFORT": effort, "NO_AI_EFFORT": no_ai, "ESTIMATE_NOTE": note}
+
+
+def convert(t, estimate_effort=True):
     head = f"[[{t['url']}][{t['key']}]]" if t["url"] else t["key"]
     lines = [f"** {head}: {t['title']}", ":PROPERTIES:", ":VISIBILITY: folded"]
     lines += [f":{prop_name(k)}: {v}" for k, v in t["rows"]]
+    est = estimate(t) if estimate_effort else {}
+    lines += [f":EFFORT: {est.get('EFFORT', '')}".rstrip(),
+              f":NO_AI_EFFORT: {est.get('NO_AI_EFFORT', '')}".rstrip(),
+              ":AI_MODE: agent"]
+    if est.get("ESTIMATE_NOTE"):
+        lines.append(f":ESTIMATE_NOTE: {est['ESTIMATE_NOTE']}")
     lines += [":END:", description(t["body"]), ""]
     return "\n".join(lines)
 
