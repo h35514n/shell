@@ -55,6 +55,7 @@ def cli(description, convert, suffix):
 def description(body):
     out = pandoc(body, "org", "--wrap=auto", "--columns=72")
     out = re.sub(r"^:PROPERTIES:\n:CUSTOM_ID: .*\n:END:\n", "", out, flags=re.M)
+    out = re.sub(r"^(\*+ )\*([^*\n]+)\*[ \t]*$", r"\1\2", out, flags=re.M)
     # Nest headings under the "**" ticket line; shallowest becomes "***".
     levels = [len(m) for m in re.findall(r"^(\*+) ", out, flags=re.M)]
     if levels:
@@ -150,7 +151,7 @@ def estimate(t):
 
 def convert(t, estimate_effort=True):
     head = f"[[{t['url']}][{t['key']}]]" if t["url"] else t["key"]
-    lines = [f"** {head}: {t['title']}", ":PROPERTIES:", ":VISIBILITY: folded"]
+    lines = [f"** TODO {head}: {t['title']}", ":PROPERTIES:", ":VISIBILITY: folded"]
     lines += [f":{prop_name(k)}: {v}" for k, v in t["rows"]]
     est = estimate(t) if estimate_effort else {}
     lines += [f":EFFORT: {est.get('EFFORT', '')}".rstrip(),
@@ -158,7 +159,7 @@ def convert(t, estimate_effort=True):
               ":AI_MODE: agent"]
     if est.get("ESTIMATE_NOTE"):
         lines.append(f":ESTIMATE_NOTE: {est['ESTIMATE_NOTE']}")
-    lines += [":END:", description(t["body"]), ""]
+    lines += [":END:", description(t["body"]), "", "*** TODO Write-Up", ""]
     return "\n".join(lines)
 
 
