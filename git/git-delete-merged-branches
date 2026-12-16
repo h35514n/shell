@@ -1,14 +1,152 @@
 #!/usr/bin/env bash
 
-# Deletes branches that are listed in git branch --merged.
+# Deletes local branches that are fully merged into BASE (default: HEAD).
+# Protected branches (default branch, master, main, develop, dev), BASE itself,
+# and the current branch are skipped. Clean linked worktrees trigger an
+# interactive [y/N] prompt; dirty, locked, prunable, in-progress, or main
+# worktrees are skipped with a warning.
 #
-# $ git delete-merged-branches
-# Deleted feature/themes (was c029ab3).
-# Deleted feature/live_preview (was a81b002).
-# Deleted feature/dashboard (was 923befa).
+# Usage:
+#   git delete-merged-branches [OPTIONS] [BASE]
+#
+# Options:
+#   -n, --dry-run    Preview deletions and worktree prompts without making changes
+#   -h, --help       Show this help message
 
-git branch --no-color --merged |\
-  grep -v "\*" |\
-  grep -v master |\
-  grep -v svn |\
-  xargs -n 1 git branch -d
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/branch-cleanup-common.sh"
+
+usage() {
+  cat <<'EOF'
+Usage: git delete-merged-branches [OPTIONS] [BASE]
+
+Deletes local branches that are fully merged into BASE (default: HEAD).
+Protected branches (default branch, master, main, develop, dev) and the
+currently checked-out branch are always skipped.
+
+Options:
+  -n, --dry-run    Preview deletions and worktree prompts without making changes
+  -h, --help       Show this help message
+EOF
+}
+
+dry_run="false"
+base=""
+
+while (( $# > 0 )); do
+  case "${1}" in
+    -n|--dry-run)
+      dry_run="true"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      printf "Error: unknown option '%s'\n" "${1}" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "${base}" ]]; then
+        printf "Error: unexpected argument '%s'\n" "${1}" >&2
+        usage >&2
+        exit 2
+      fi
+      base="${1}"
+      shift
+      ;;
+  esac
+done
+
+if (( $# > 0 )); then
+  if [[ -n "${base}" || $# -gt 1 ]]; then
+    printf "Error: unexpected argument '%s'\n" "${1}" >&2
+    usage >&2
+    exit 2
+  fi
+  base="${1}"
+fi
+
+branch_cleanup_require_repo
+
+target="${base:-HEAD}"
+if ! target_oid="$(git rev-parse --verify --quiet "${target}^{commit}" 2>/dev/null)"; then
+  printf "Error: unknown revision '%s'.\n" "${target}" >&2
+  exit 1
+fi
+
+head_oid="$(git rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null || true)"
+base_branch=""
+if [[ -n "${base}" ]]; then
+  base_branch="${base#refs/heads/}"
+fi
+
+if [[ -z "${base}" || "${target_oid}" == "${head_oid}" ]]; then
+  delete_flag="-d"
+else
+  delete_flag="-D"
+fi
+
+branch_cleanup_load_worktrees
+
+candidates=()
+candidate_wts=()
+skipped_count=0
+
+while IFS=$'\x1f' read -r head branch wt_path; do
+  if [[ "${head}" == "*" ]]; then
+    if [[ -n "${base}" && "${target_oid}" != "${head_oid}" ]]; then
+      printf "Skipping '%s': currently checked out\n" "${branch}" >&2
+      skipped_count=$(( skipped_count + 1 ))
+    fi
+    continue
+  fi
+
+  if [[ -n "${base_branch}" && "${branch}" == "${base_branch}" ]]; then
+    continue
+  fi
+
+  if branch_cleanup_is_protected "${branch}" "origin"; then
+    continue
+  fi
+
+  if [[ "${delete_flag}" == "-D" ]] && ! git merge-base --is-ancestor "refs/heads/${branch}" "${target_oid}" 2>/dev/null; then
+    continue
+  fi
+
+  candidates+=("${branch}")
+  candidate_wts+=("${wt_path}")
+done < <(
+  LC_ALL=C git for-each-ref --merged="${target_oid}" \
+    --format='%(HEAD)%1f%(refname:short)%1f%(worktreepath)' \
+    refs/heads
+)
+
+if (( ${#candidates[@]} == 0 )); then
+  if (( skipped_count == 0 )); then
+    printf 'No merged branches to delete.\n'
+  fi
+  exit 0
+fi
+
+if [[ -n "${base}" ]]; then
+  compare_ref="${base}"
+else
+  compare_ref="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || printf 'HEAD')"
+fi
+
+status=0
+for (( i = 0; i < ${#candidates[@]}; i++ )); do
+  if ! branch_cleanup_delete_branch "${candidates[${i}]}" "${delete_flag}" "${candidate_wts[${i}]}" "${dry_run}" "true" "${compare_ref}"; then
+    status=1
+  fi
+done
+
+exit "${status}"

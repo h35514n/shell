@@ -1,25 +1,141 @@
 #!/usr/bin/env bash
 
-# Deletes all local branches that are gone on the given remote (default: origin)
-# Excludes `master`.
+# Deletes local branches whose upstream branch on REMOTE (default: origin) is gone.
+# Protected branches (default branch, master, main, develop, dev) and the current
+# branch are skipped. Clean linked worktrees trigger an interactive [y/N] prompt;
+# dirty, locked, prunable, in-progress, or main worktrees are skipped with a warning.
 #
-# Examples:
-#   git clear-deleted-branches [REMOTE]
+# Usage:
+#   git clear-deleted-branches [OPTIONS] [REMOTE]
+#
+# Options:
+#   -n, --dry-run    Preview deletions and worktree prompts (fetches unless --no-fetch)
+#   --no-fetch       Skip `git fetch <remote> --prune`
+#   -h, --help       Show this help message
 
-set -e
+set -euo pipefail
 
-git fetch origin --prune
+source "$(dirname "${BASH_SOURCE[0]}")/branch-cleanup-common.sh"
 
-pruned_branches="$(
-  git branch --verbose |
-    grep -E '\[gone\]' |
-    grep --invert-match '^\* .+ ' |
-    awk '{ print $1 }'
-)"
+usage() {
+  cat <<'EOF'
+Usage: git clear-deleted-branches [OPTIONS] [REMOTE]
 
-if [[ -n "${pruned_branches}" ]]; then
-  for branch in ${pruned_branches}; do
-    echo git branch -D "${branch}"
-    git branch -D "${branch}"
-  done
+Deletes local branches whose upstream branch on REMOTE (default: origin)
+is gone, after fetching and pruning REMOTE.
+
+Options:
+  -n, --dry-run    Preview deletions and worktree prompts (fetches unless --no-fetch)
+  --no-fetch       Skip `git fetch <remote> --prune`
+  -h, --help       Show this help message
+EOF
+}
+
+dry_run="false"
+no_fetch="false"
+remote=""
+
+while (( $# > 0 )); do
+  case "${1}" in
+    -n|--dry-run)
+      dry_run="true"
+      shift
+      ;;
+    --no-fetch)
+      no_fetch="true"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      printf "Error: unknown option '%s'\n" "${1}" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "${remote}" ]]; then
+        printf "Error: unexpected argument '%s'\n" "${1}" >&2
+        usage >&2
+        exit 2
+      fi
+      remote="${1}"
+      shift
+      ;;
+  esac
+done
+
+if (( $# > 0 )); then
+  if [[ -n "${remote}" || $# -gt 1 ]]; then
+    printf "Error: unexpected argument '%s'\n" "${1}" >&2
+    usage >&2
+    exit 2
+  fi
+  remote="${1}"
 fi
+
+remote="${remote:-origin}"
+
+branch_cleanup_require_repo
+
+if ! git remote get-url "${remote}" >/dev/null 2>&1; then
+  printf "Error: unknown remote '%s'.\n" "${remote}" >&2
+  exit 1
+fi
+
+if [[ "${no_fetch}" != "true" ]]; then
+  git fetch "${remote}" --prune
+fi
+
+branch_cleanup_load_worktrees
+
+candidates=()
+candidate_wts=()
+skipped_count=0
+
+while IFS=$'\x1f' read -r head branch upstream_remote track wt_path; do
+  [[ "${track}" == "gone" ]] || continue
+  [[ "${upstream_remote}" == "${remote}" ]] || continue
+
+  if branch_cleanup_is_protected "${branch}" "${remote}"; then
+    printf "Skipping '%s': protected branch\n" "${branch}" >&2
+    skipped_count=$(( skipped_count + 1 ))
+    continue
+  fi
+
+  if [[ "${head}" == "*" ]]; then
+    printf "Skipping '%s': currently checked out\n" "${branch}" >&2
+    skipped_count=$(( skipped_count + 1 ))
+    continue
+  fi
+
+  candidates+=("${branch}")
+  candidate_wts+=("${wt_path}")
+done < <(
+  LC_ALL=C git for-each-ref \
+    --format='%(HEAD)%1f%(refname:short)%1f%(upstream:remotename)%1f%(upstream:track,nobracket)%1f%(worktreepath)' \
+    refs/heads
+)
+
+if (( ${#candidates[@]} == 0 )); then
+  if (( skipped_count == 0 )); then
+    printf "No gone branches found for remote '%s'.\n" "${remote}"
+  fi
+  exit 0
+fi
+
+compare_ref="$(branch_cleanup_compare_ref "${remote}")"
+
+status=0
+for (( i = 0; i < ${#candidates[@]}; i++ )); do
+  if ! branch_cleanup_delete_branch "${candidates[${i}]}" "-D" "${candidate_wts[${i}]}" "${dry_run}" "false" "${compare_ref}"; then
+    status=1
+  fi
+done
+
+exit "${status}"
