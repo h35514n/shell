@@ -133,7 +133,62 @@ git_branch() {
   fi
 }
 
+# Prints the first line of a branch description (git describe-branch), without
+# a leading "<branch>:" because the branch name is usually the ticket key.
+# Usage: branch_description [<workdir> <branch>]  (default: current repo)
+# Set PROMPT_BRANCH_DESC=0 to disable.
+branch_description() {
+  setopt local_options extended_glob
+  [[ ${PROMPT_BRANCH_DESC:-1} == 0 ]] && return 0
+  local workdir=${1:-.} branch=${2:-} desc
+  [[ -n ${branch} ]] || branch="$(command git -C "${workdir}" branch --show-current 2> /dev/null)"
+  [[ -n ${branch} ]] || return 0
+  desc="$(command git -C "${workdir}" config --get "branch.${branch}.description" 2> /dev/null)" || return 0
+  desc=${desc%%$'\n'*}
+  desc=${desc//[[:cntrl:]]/ }
+  [[ ${desc} == "${branch}:"* ]] && desc=${desc#"${branch}:"}
+  desc=${desc##[[:space:]]#}
+  desc=${desc%%[[:space:]]#}
+  print -r -- "${desc}"
+}
+
+# Truncates $1 to at most $2 characters, ending with an ellipsis.
+branch_description_fit() {
+  local text=$1 max=$2
+  (( max > 0 )) || return 0
+  (( ${#text} > max )) && text="${text[1,max-1]}…"
+  print -r -- "${text}"
+}
+
+# Sets RPROMPT to the muted, width-aware branch description in ${_branch_desc}.
+# It uses PROMPT_BRANCH_DESC_PERCENT (default 40) of the terminal width, capped
+# by the room left of the prompt, and is hidden below PROMPT_BRANCH_DESC_MIN
+# (default 20) columns.
+branch_description_rprompt() {
+  setopt local_options extended_glob
+  local text=${_branch_desc} left='' zero='%([BSUbfksu]|([FK]|){*})'
+  RPROMPT=''
+  [[ -n ${text} ]] || return 0
+  # With prompt_subst (fallback prompt) PROMPT is unexpanded; assume no left text.
+  [[ -o prompt_subst ]] || left=${PROMPT##*$'\n'}
+  local left_width=${#${(S%%)left//$~zero/}}
+  local budget=$(( COLUMNS * ${PROMPT_BRANCH_DESC_PERCENT:-40} / 100 ))
+  (( budget > COLUMNS - left_width - 4 )) && budget=$(( COLUMNS - left_width - 4 ))
+  (( budget >= ${PROMPT_BRANCH_DESC_MIN:-20} )) || return 0
+  text="$(branch_description_fit "${text}" "${budget}")"
+  text=${text//\%/%%}
+  [[ -o prompt_subst ]] && text=${text//(#m)[\\\$\`]/\\${MATCH}}
+  RPROMPT="$(color muted)${text}$(color reset)"
+}
+
+# Fallback (no gitstatus): refresh the description and RPROMPT before each prompt.
+_branch_desc_refresh() {
+  _branch_desc="$(branch_description)"
+  branch_description_rprompt
+}
+
 gitstatus_prompt_update() {
+  _branch_desc=''
   PROMPT=${SSH_CONNECTION:+$(color gray)%n@%m$(color reset)$'\n'}
   if [[ -z "${VIRTUAL_ENV}" ]]; then
     PROMPT+="$(color blue)%c$(color reset) "
@@ -157,10 +212,13 @@ gitstatus_prompt_update() {
     local hash="${VCS_STATUS_COMMIT:0:10}"
     local branch="${VCS_STATUS_LOCAL_BRANCH:-@${hash}}"
     PROMPT+="${branch//\%/%%} " # Escape %
+    [[ -n ${VCS_STATUS_LOCAL_BRANCH} ]] &&
+      _branch_desc="$(branch_description "${VCS_STATUS_WORKDIR}" "${VCS_STATUS_LOCAL_BRANCH}")"
   fi
 
   PROMPT+="$(color reset)%# "
   setopt no_prompt_{bang,subst} prompt_percent # Enable/disable correct prompt expansions
+  branch_description_rprompt
 }
 
 gitstatus_prompt() {
@@ -170,6 +228,7 @@ gitstatus_prompt() {
 
 gitstatus_prompt_redraw() {
   gitstatus_prompt_update
+  set_title
   zle && zle reset-prompt
 }
 
@@ -427,6 +486,8 @@ fg_no_bold[orange]=$'\e[38;5;208m'
 fg[orange]=$'\e[38;5;208m'
 fg_no_bold[gray]=$'\e[38;5;246m'
 fg[gray]=$'\e[38;5;246m'
+fg_no_bold[muted]=$'\e[38;5;243m'
+fg[muted]=$'\e[38;5;243m'
 
 color() {
   case $1 in
@@ -438,6 +499,7 @@ color() {
     orange) printf "%s" "%{${fg_no_bold[orange]}%}" ;;
     white)  printf "%s" "%{${fg_no_bold[white]}%}" ;;
     gray)   printf "%s" "%{${fg_no_bold[gray]}%}" ;;
+    muted)  printf "%s" "%{${fg_no_bold[muted]}%}" ;;
     reset)  printf "%s" "%{${reset_color}%}" ;;
   esac
 }
@@ -453,12 +515,26 @@ if [[ -f "${HOMEBREW_PREFIX}/opt/gitstatus/gitstatus.plugin.zsh" ]]; then
   add-zsh-hook precmd gitstatus_prompt
 else
   export PS1="$(git_prompt)"
+  add-zsh-hook precmd _branch_desc_refresh
 fi
 
+# Branch description in the right prompt (see branch_description_rprompt).
+# Drop it from scrollback after Enter, and rebuild it when the window resizes.
+setopt transient_rprompt
+TRAPWINCH() {
+  branch_description_rprompt
+  zle && zle reset-prompt
+}
+
 # 10.3 Terminal Title
-# Set title to current dir
+# Set title to current dir and, when present, the branch description.
 set_title() {
-  print -Pn "\e]0;%~\a"
+  local title=${(%):-%~} desc
+  if [[ -n ${_branch_desc} ]]; then
+    desc="$(branch_description_fit "${_branch_desc}" 60)"
+    title+=" — ${desc}"
+  fi
+  print -rn -- $'\e]0;'"${title}"$'\a'
 }
 precmd_functions+=(set_title)
 
