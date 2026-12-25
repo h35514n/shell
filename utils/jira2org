@@ -20,11 +20,11 @@ def pandoc(body, fmt, *opts):
 
 
 def parse(path):
-    """Run jiradoc2json, preferring the copy next to this script."""
-    sibling = Path(__file__).resolve().parent / "jiradoc2json"
-    exe = str(sibling) if sibling.exists() else shutil.which("jiradoc2json")
+    """Run jira2json, preferring the copy next to this script."""
+    sibling = Path(__file__).resolve().parent / "jira2json"
+    exe = str(sibling) if sibling.exists() else shutil.which("jira2json")
     if not exe:
-        sys.exit("jiradoc2json not found")
+        sys.exit("jira2json not found")
     r = subprocess.run([exe, str(path)], text=True, capture_output=True)
     if r.returncode:
         sys.exit(r.stderr.strip())
@@ -113,7 +113,7 @@ def duration(value):
 def estimate(t):
     """Ask Copilot for effort estimates; return {} with a warning on failure."""
     def warn(msg):
-        print(f"jiradoc2org: no estimate for {t['key']}: {msg}", file=sys.stderr)
+        print(f"jira2org: no estimate for {t['key']}: {msg}", file=sys.stderr)
         return {}
 
     exe = shutil.which("copilot")

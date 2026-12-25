@@ -66,7 +66,7 @@ for src in "${incoming[@]}"; do
     out="$base.$ext"
     # A single doc's org output goes to the clipboard instead of a file.
     if [[ $ext == org && ${#incoming[@]} -eq 1 ]]; then
-      if jiradoc2org "$doc" | pbcopy; then
+      if jira2org "$doc" | pbcopy; then
         done_fmts+=("org->clipboard")
       else
         all_present=false
@@ -79,9 +79,9 @@ for src in "${incoming[@]}"; do
       continue
     fi
     if $verbose; then
-      "jiradoc2$ext" -v -f "$doc" || true
+      "jira2$ext" -v -f "$doc" || true
     else
-      "jiradoc2$ext" -f "$doc" || true
+      "jira2$ext" -f "$doc" || true
     fi
     if [[ -e "$out" ]]; then
       done_fmts+=("$ext")
