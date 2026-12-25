@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Convert a Jira "Word" export (.doc) to Org on STDOUT, or to a file with -f.
+"""Convert a Jira issue to Org on STDOUT, or to a file with -f.
+
+The input is a Jira "Word" export (.doc) or an issue key, which jira2json
+fetches from the Jira REST API.
 
 The ticket's property drawer gets EFFORT and NO_AI_EFFORT estimates from the
 Copilot CLI, plus AI_MODE (default: agent) and ESTIMATE_NOTE."""
@@ -33,9 +36,11 @@ def parse(path):
 
 def cli(description, convert, suffix):
     ap = argparse.ArgumentParser(description=description)
-    ap.add_argument("input", type=Path, help="Jira export (.doc)")
+    ap.add_argument("input", type=Path,
+                    help="Jira export (.doc) or issue key (API-62242)")
     ap.add_argument("-f", "--file", action="store_true",
-                    help=f"write {suffix} file next to input instead of STDOUT")
+                    help=f"write {suffix} file next to input (for a key, in the "
+                         "current directory) instead of STDOUT")
     ap.add_argument("-v", "--verbose", action="store_true",
                     help="report the written file on STDERR")
     ap.add_argument("--no-estimate", action="store_true",

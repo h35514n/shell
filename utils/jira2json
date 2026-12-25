@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""Parse a Jira "Word" export (.doc) into JSON on STDOUT."""
+"""Parse a Jira "Word" export (.doc), or fetch an issue by key from the Jira
+REST API, into JSON on STDOUT. Both inputs give the same JSON shape."""
 import argparse
 import html
 import json
+import os
 import re
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 FIELDS = [
@@ -12,6 +18,18 @@ FIELDS = [
     "Team(s)", "Assignee", "Reporter", "Resolution", "Fix Version/s",
     "Start Date",
 ]
+
+KEY_RE = re.compile(r"[A-Z][A-Z0-9_]*-[0-9]+")
+DEFAULT_SERVER = "https://jira.devops.va.gov"
+
+# REST field IDs for FIELDS labels; other labels are found by display name.
+REST_FIELDS = {
+    "Status": "status", "Type": "issuetype", "Priority": "priority",
+    "Project": "project", "Component/s": "components", "Labels": "labels",
+    "Assignee": "assignee", "Reporter": "reporter",
+    "Resolution": "resolution", "Fix Version/s": "fixVersions",
+}
+EMPTY_VALUES = {"Assignee": "Unassigned", "Resolution": "Unresolved"}
 
 
 def text(fragment):
@@ -31,7 +49,11 @@ def description_html(doc):
                   doc, re.S)
     if not m:
         sys.exit("No description area found; is this a Jira export?")
-    body = m.group(1)
+    return clean_body(m.group(1))
+
+
+def clean_body(body):
+    """Simplify Jira's rendered description HTML for pandoc."""
     body = re.sub(r'<a name="[^"]*"></a>', "", body)
     body = re.sub(r'<a [^>]*?(href="[^"]*")[^>]*>', r"<a \1>", body)
     body = re.sub(r"<br\s*/?>", "", body)
@@ -61,13 +83,94 @@ def parse(doc):
     }
 
 
+def fetch(key):
+    """GET the issue with its field names and rendered fields."""
+    token = os.environ.get("JIRA_API_TOKEN")
+    if not token:
+        sys.exit("JIRA_API_TOKEN is not set")
+    server = os.environ.get("JIRA_SERVER", DEFAULT_SERVER).rstrip("/")
+    url = (f"{server}/rest/api/2/issue/{urllib.parse.quote(key)}"
+           "?expand=names,renderedFields")
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return server, json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            detail = "; ".join(json.load(e).get("errorMessages", []))
+        except (ValueError, AttributeError):
+            detail = ""
+        sys.exit(f"{key}: HTTP {e.code} {detail or e.reason}".rstrip())
+    except urllib.error.URLError as e:
+        sys.exit(f"{key}: cannot reach {server}: {e.reason}")
+
+
+def jira_date(value):
+    """Format an ISO date or timestamp as Jira's export date, e.g. 14/Dec/26."""
+    return datetime.strptime(value[:10], "%Y-%m-%d").strftime("%d/%b/%y")
+
+
+def field_text(value):
+    """Render a REST field value as the export shows it."""
+    if value is None or value == "" or value == []:
+        return ""
+    if isinstance(value, list):
+        return ", ".join(t for t in map(field_text, value) if t)
+    if isinstance(value, dict):
+        return str(value.get("displayName") or value.get("value")
+                   or value.get("name") or "")
+    if isinstance(value, str) and re.match(r"\d{4}-\d\d-\d\d(T|$)", value):
+        return jira_date(value)
+    return str(value)
+
+
+def from_rest(server, issue):
+    """Return ticket parts in the same shape as parse()."""
+    fields, names = issue["fields"], issue.get("names", {})
+
+    def value(label):
+        fid = REST_FIELDS.get(label)
+        if fid:
+            return field_text(fields.get(fid)) or EMPTY_VALUES.get(label, "")
+        # Several custom fields can share a name; take the first with a value.
+        for fid, name in names.items():
+            if name == label and (text := field_text(fields.get(fid))):
+                return text
+        return ""
+
+    rows = [("Created", jira_date(fields["created"])),
+            ("Updated", jira_date(fields["updated"]))]
+    rows += [(f, v) for f in FIELDS
+             if (v := value(f)) and v not in ("None", "Not Specified")]
+    rendered = issue.get("renderedFields") or {}
+    return {
+        "key": issue["key"],
+        "title": fields["summary"].strip(),
+        "url": f"{server}/browse/{issue['key']}",
+        "rows": rows,
+        "body": clean_body(rendered.get("description") or ""),
+    }
+
+
+def load(source):
+    """Parse a .doc path, or fetch an issue key that is not a file."""
+    path = Path(source)
+    if path.is_file():
+        return parse(path.read_text(encoding="utf-8", errors="replace"))
+    if KEY_RE.fullmatch(source):
+        return from_rest(*fetch(source))
+    sys.exit(f"{source}: not a file or an issue key")
+
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("input", type=Path, help="Jira export (.doc)")
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="For an issue key, JIRA_API_TOKEN must hold a bearer token. "
+               f"JIRA_SERVER sets the Jira base URL (default {DEFAULT_SERVER}).")
+    ap.add_argument("input", help="Jira export (.doc) or issue key (API-62242)")
     args = ap.parse_args()
-    ticket = parse(args.input.read_text(encoding="utf-8", errors="replace"))
-    json.dump(ticket, sys.stdout, indent=2)
+    json.dump(load(args.input), sys.stdout, indent=2)
     print()
 
 
