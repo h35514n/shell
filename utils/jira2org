@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Convert a Jira issue to Org on STDOUT, or to a file with -f.
 
-The input is a Jira "Word" export (.doc) or an issue key, which jira2json
-fetches from the Jira REST API.
+The input is a Jira "Word" export (.doc), an issue key, which jira2json
+fetches from the Jira REST API, or a .json file that jira2json wrote.
 
 The ticket's property drawer gets EFFORT and NO_AI_EFFORT estimates from the
 Copilot CLI, plus AI_MODE (default: agent) and ESTIMATE_NOTE."""
@@ -37,7 +37,8 @@ def parse(path):
 def cli(description, convert, suffix):
     ap = argparse.ArgumentParser(description=description)
     ap.add_argument("input", type=Path,
-                    help="Jira export (.doc) or issue key (API-62242)")
+                    help="Jira export (.doc), issue key (API-62242), or jira2json "
+                         "output (.json)")
     ap.add_argument("-f", "--file", action="store_true",
                     help=f"write {suffix} file next to input (for a key, in the "
                          "current directory) instead of STDOUT")
@@ -45,8 +46,12 @@ def cli(description, convert, suffix):
                     help="report the written file on STDERR")
     ap.add_argument("--no-estimate", action="store_true",
                     help="skip the Copilot effort estimate")
+    ap.add_argument("--state", default="TODO", metavar="KEYWORD",
+                    help="Org keyword for the ticket heading (default TODO). "
+                         "With '' the ticket and its Write-Up heading get none")
     args = ap.parse_args()
-    content = convert(parse(args.input), estimate_effort=not args.no_estimate)
+    content = convert(parse(args.input), estimate_effort=not args.no_estimate,
+                      state=args.state.strip())
     if args.file:
         out = args.input.with_suffix(suffix)
         out.write_text(content, encoding="utf-8")
@@ -154,9 +159,10 @@ def estimate(t):
     return {"EFFORT": effort, "NO_AI_EFFORT": no_ai, "ESTIMATE_NOTE": note}
 
 
-def convert(t, estimate_effort=True):
+def convert(t, estimate_effort=True, state="TODO"):
     head = f"[[{t['url']}][{t['key']}]]" if t["url"] else t["key"]
-    lines = [f"** TODO {head}: {t['title']}", ":PROPERTIES:", ":VISIBILITY: folded"]
+    keyword = f"{state} " if state else ""
+    lines = [f"** {keyword}{head}: {t['title']}", ":PROPERTIES:", ":VISIBILITY: folded"]
     lines += [f":{prop_name(k)}: {v}" for k, v in t["rows"]]
     est = estimate(t) if estimate_effort else {}
     lines += [f":EFFORT: {est.get('EFFORT', '')}".rstrip(),
@@ -164,7 +170,8 @@ def convert(t, estimate_effort=True):
               ":AI_MODE: agent"]
     if est.get("ESTIMATE_NOTE"):
         lines.append(f":ESTIMATE_NOTE: {est['ESTIMATE_NOTE']}")
-    lines += [":END:", description(t["body"]), "", "*** TODO Write-Up", ""]
+    write_up = "*** TODO Write-Up" if state else "*** Write-Up"
+    lines += [":END:", description(t["body"]), "", write_up, ""]
     return "\n".join(lines)
 
 
