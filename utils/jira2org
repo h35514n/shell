@@ -49,7 +49,16 @@ def cli(description, convert, suffix):
     ap.add_argument("--state", default="TODO", metavar="KEYWORD",
                     help="Org keyword for the ticket heading (default TODO). "
                          "With '' the ticket and its Write-Up heading get none")
+    ap.add_argument("--estimate-only", action="store_true",
+                    help="print only the estimate, as JSON with EFFORT, "
+                         "NO_AI_EFFORT and ESTIMATE_NOTE; exit 1 if it fails")
     args = ap.parse_args()
+    if args.estimate_only:
+        est = estimate(parse(args.input))
+        if not est:
+            sys.exit(1)
+        print(json.dumps(est))
+        return
     content = convert(parse(args.input), estimate_effort=not args.no_estimate,
                       state=args.state.strip())
     if args.file:
