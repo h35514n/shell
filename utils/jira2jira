@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Convert a Jira issue to Jira wiki markup on STDOUT, or to a .jira file with -f.
 
-The input is a Jira "Word" export (.doc) or an issue key, which jira2json
-fetches from the Jira REST API."""
+The input is a Jira "Word" export (.doc), an issue key, which jira2json
+fetches from the Jira REST API, or a .json file that jira2json wrote."""
 import argparse
 import json
 import re
@@ -34,7 +34,8 @@ def parse(path):
 def cli(description, convert, suffix):
     ap = argparse.ArgumentParser(description=description)
     ap.add_argument("input", type=Path,
-                    help="Jira export (.doc) or issue key (API-62242)")
+                    help="Jira export (.doc), issue key (API-62242), or jira2json "
+                         "output (.json)")
     ap.add_argument("-f", "--file", action="store_true",
                     help=f"write {suffix} file next to input (for a key, in the "
                          "current directory) instead of STDOUT")

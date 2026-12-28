@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Parse a Jira "Word" export (.doc), or fetch an issue by key from the Jira
-REST API, into JSON on STDOUT. Both inputs give the same JSON shape."""
+REST API, into JSON on STDOUT. Both inputs give the same JSON shape.
+
+A .json file (earlier output of this script) is printed back unchanged, so
+callers can fetch an issue once and convert it several times.
+"assignee_username" is the assignee's Jira username, known only for keys."""
 import argparse
 import html
 import json
@@ -80,6 +84,7 @@ def parse(doc):
         "url": url_m.group(1) if url_m else None,
         "rows": rows,
         "body": description_html(doc),
+        "assignee_username": None,
     }
 
 
@@ -150,12 +155,15 @@ def from_rest(server, issue):
         "url": f"{server}/browse/{issue['key']}",
         "rows": rows,
         "body": clean_body(rendered.get("description") or ""),
+        "assignee_username": (fields.get("assignee") or {}).get("name"),
     }
 
 
 def load(source):
-    """Parse a .doc path, or fetch an issue key that is not a file."""
+    """Parse a .doc path, read a .json path, or fetch an issue key that is not a file."""
     path = Path(source)
+    if path.is_file() and path.suffix == ".json":
+        return json.loads(path.read_text(encoding="utf-8"))
     if path.is_file():
         return parse(path.read_text(encoding="utf-8", errors="replace"))
     if KEY_RE.fullmatch(source):
@@ -168,7 +176,9 @@ def main():
         description=__doc__,
         epilog="For an issue key, JIRA_API_TOKEN must hold a bearer token. "
                f"JIRA_SERVER sets the Jira base URL (default {DEFAULT_SERVER}).")
-    ap.add_argument("input", help="Jira export (.doc) or issue key (API-62242)")
+    ap.add_argument("input",
+                    help="Jira export (.doc), issue key (API-62242), or .json "
+                         "output of this script")
     args = ap.parse_args()
     json.dump(load(args.input), sys.stdout, indent=2)
     print()
